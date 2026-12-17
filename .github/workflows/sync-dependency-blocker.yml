@@ -1,12 +1,13 @@
-name: Reusable - Sync Sub-Issue & Blocking Dependencies
+name: Reusable - Sync Blocking Dependencies
 
 # Sets the project's Blocker field to "Dependency" while an issue has open
-# sub-issues or open "blocked by" issues, and clears it once there are none.
+# "blocked by" issues, and clears it once there are none. Open sub-issues do not
+# count: a parent with open sub-issues is in progress, not blocked.
 # A Blocker value set by hand ("External", "Needs Info", ...) is never changed.
 #
-# With an issue id, checks that issue, its parent and the issues it blocks.
+# With an issue id, checks that issue and the issues it blocks.
 # Without one, checks every issue in the project. Actions has no trigger for
-# adding a sub-issue or a blocker, so callers should also run it on a schedule.
+# adding a blocker, so callers should also run it on a schedule.
 
 on:
   workflow_call:
@@ -51,16 +52,14 @@ jobs:
           ITEM_FIELDS="id project { id }
             blocker: fieldValueByName(name: \"$FIELD_NAME\") {
               ... on ProjectV2ItemFieldSingleSelectValue { optionId } }"
-          # The issue and its number of open sub-issues and open blockers.
+          # The issue and its number of open blockers.
           ISSUE_FIELDS='id number repository { nameWithOwner }
-            subIssuesSummary { total completed }
             issueDependenciesSummary { blockedBy }'
           # jq: turns $item and $issue into one row to apply.
           TO_ROW='{
             item: $item.id,
             ref: "\($issue.repository.nameWithOwner)#\($issue.number)",
-            open: ($issue.subIssuesSummary.total - $issue.subIssuesSummary.completed
-                   + $issue.issueDependenciesSummary.blockedBy),
+            open: $issue.issueDependenciesSummary.blockedBy,
             current: ($item.blocker.optionId // "")
           }'
 
@@ -111,13 +110,13 @@ jobs:
           }
 
           if [ -n "$TARGET_ISSUE_ID" ]; then
-            # The issue itself, then its parent and the issues it blocks, whose
-            # counts change when this issue is closed or reopened.
+            # The issue itself, then the issues it blocks, whose counts change
+            # when this issue is closed or reopened.
             sync_issue "$TARGET_ISSUE_ID"
             related=$(gh api graphql -f id="$TARGET_ISSUE_ID" -f query='
               query($id: ID!) { node(id: $id) { ... on Issue {
-                parent { id } blocking(first: 100) { nodes { id } } } } }' \
-              --jq '.data.node | (.parent.id // empty), (.blocking.nodes[]?.id)')
+                blocking(first: 100) { nodes { id } } } } }' \
+              --jq '.data.node | .blocking.nodes[]?.id')
             for id in $related; do
               sync_issue "$id"
             done
@@ -133,7 +132,7 @@ jobs:
                   } } } }")
               while IFS= read -r row; do
                 apply_row "$row"
-              done < <(jq -c '.data.node.items.nodes[] | select(.content.subIssuesSummary != null)
+              done < <(jq -c '.data.node.items.nodes[] | select(.content.issueDependenciesSummary != null)
                               | . as $item | .content as $issue | '"$TO_ROW" <<<"$page")
               if [ "$(jq -r .data.node.items.pageInfo.hasNextPage <<<"$page")" != true ]; then
                 break
