@@ -1,4 +1,4 @@
-name: Reusable - Sync Sub-Issue & Blocking Dependencies
+name: Reusable - Sync Blocking Dependencies
 
 # Sets the project's Blocker field to "Dependency" while an issue has open
 # "blocked by" issues, and clears it once there are none. Open sub-issues do not
